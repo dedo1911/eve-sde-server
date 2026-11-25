@@ -68,7 +68,10 @@ An integer key must be written plainly: `/v1/tables/types/0587` is a 404.
 Unknown tables and keys are 404s, bad parameters 400s, errors are JSON
 (`{"error": "..."}`). The data never changes for a release, so every GET
 answer carries the same `ETag` (release and server version) and
-`If-None-Match` gets a 304.
+`If-None-Match` gets a 304. Every answer that sends records, the POST
+batch and lookup included, names its release in `X-SDE-Release`, so a
+client caching records can tell which release they came from while a
+rollout has two of them answering.
 
 ### Filters
 

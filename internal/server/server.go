@@ -357,6 +357,11 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request, t *pack.Table, ke
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d keys, at most %d per batch", len(keys), s.maxBatch))
 		return
 	}
+	if r.Method == http.MethodPost {
+		s.setRelease(w)
+	} else if s.notModified(w, r) {
+		return
+	}
 	s.m.batchKeys.WithLabelValues("/v1/tables/{table}/batch").Observe(float64(len(keys)))
 	seen := make(map[int]bool, len(keys))
 	var buf bytes.Buffer
@@ -388,6 +393,13 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request, t *pack.Table, ke
 	writeBody(w, buf.Bytes())
 }
 
+// setRelease names the release an answer comes from. Every answer that
+// sends records carries it, POSTs included: clients key their caches on
+// it, and during a rollout two releases answer side by side.
+func (s *Server) setRelease(w http.ResponseWriter) {
+	w.Header().Set("X-SDE-Release", s.p.Release.Release)
+}
+
 // notModified sets the validators of a GET answer and reports whether
 // the client's copy is current. The data never changes for a release, so
 // one ETag covers every URL.
@@ -395,7 +407,7 @@ func (s *Server) notModified(w http.ResponseWriter, r *http.Request) bool {
 	h := w.Header()
 	h.Set("ETag", s.etag)
 	h.Set("Cache-Control", "public, max-age=3600")
-	h.Set("X-SDE-Release", s.p.Release.Release)
+	s.setRelease(w)
 	if inm := r.Header.Get("If-None-Match"); inm != "" {
 		for t := range strings.SplitSeq(inm, ",") {
 			if t = strings.TrimSpace(t); t == s.etag || t == "*" {

@@ -233,6 +233,37 @@ func TestConditional(t *testing.T) {
 	}
 }
 
+// Every answer that sends records names its release, the batches and
+// POSTs too: clients key their caches on it.
+func TestReleaseOnEveryAnswer(t *testing.T) {
+	s, _ := newServer(t)
+	for _, c := range []struct{ method, target, body string }{
+		{"GET", "/v1/tables/types/587", ""},
+		{"GET", "/v1/tables/types?groupID=25", ""},
+		{"GET", "/v1/tables/types/batch?keys=34,35", ""},
+		{"POST", "/v1/tables/types/batch", `{"keys": [34, 35]}`},
+		{"GET", "/v1/tables/types/lookup?name=Rifter", ""},
+		{"POST", "/v1/tables/types/lookup", `{"names": ["Rifter"]}`},
+		{"GET", "/v1/tables/types/search?q=rif", ""},
+		{"GET", "/v1/meta", ""},
+	} {
+		r := do(t, s, c.method, c.target, c.body)
+		if r.code != 200 || r.h.Get("X-SDE-Release") != "20261124T110633Z" {
+			t.Errorf("%s %s: %d, X-SDE-Release %q", c.method, c.target, r.code, r.h.Get("X-SDE-Release"))
+		}
+	}
+	// A GET batch revalidates like any other GET; a POST is not cached.
+	r := do(t, s, "GET", "/v1/tables/types/batch?keys=34", "")
+	if etag := r.h.Get("ETag"); etag == "" {
+		t.Fatal("GET batch has no ETag")
+	} else if r := do(t, s, "GET", "/v1/tables/types/batch?keys=34", "", "If-None-Match", etag); r.code != 304 {
+		t.Fatalf("GET batch revalidation: %d", r.code)
+	}
+	if r := do(t, s, "POST", "/v1/tables/types/batch", `{"keys": [34]}`); r.h.Get("ETag") != "" || r.h.Get("Cache-Control") != "" {
+		t.Fatalf("POST batch carries validators %v", r.h)
+	}
+}
+
 func TestMetrics(t *testing.T) {
 	s, reg := newServer(t)
 	do(t, s, "GET", "/v1/tables/types/587", "")
