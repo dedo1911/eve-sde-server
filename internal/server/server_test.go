@@ -209,6 +209,17 @@ func TestIndex(t *testing.T) {
 	}
 }
 
+func TestHealthz(t *testing.T) {
+	s, _ := newServer(t)
+	r := do(t, s, "GET", "/healthz", "")
+	if r.code != 200 || r.body != "ok\n" || r.h.Get("Cache-Control") != "no-store" {
+		t.Fatalf("healthz: %d %v %q", r.code, r.h, r.body)
+	}
+	if n := testutil.ToFloat64(s.m.requests.WithLabelValues("/healthz", "200")); n != 1 {
+		t.Fatalf("healthz requests = %v", n)
+	}
+}
+
 func TestCORS(t *testing.T) {
 	s, _ := newServer(t)
 	r := do(t, s, "GET", "/v1/tables/types/587", "", "Origin", "https://example.org")

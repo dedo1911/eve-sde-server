@@ -98,7 +98,16 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /v1/tables/{table}/lookup", s.lookupGet)
 	s.mux.HandleFunc("POST /v1/tables/{table}/lookup", s.lookupPost)
 	s.geoRoutes()
+	s.mux.HandleFunc("GET /healthz", s.healthz)
 	s.mux.HandleFunc("/", s.notFound)
+}
+
+// healthz answers ok while the server runs, for checks from outside the
+// pod; the kubelet asks ADMIN_ADDR.
+func (s *Server) healthz(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write([]byte("ok\n"))
 }
 
 // notFound answers what no route takes: 405 when the path exists for

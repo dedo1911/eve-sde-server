@@ -33,6 +33,7 @@ GET  /v1/map/range?from=30004759&ly=7        systems within ly light years
 GET  /v1/map/adjacency                       the whole gate graph
 GET  /v1/map/nearest?system=30000142&x=0&y=0&z=0
                                              the celestial nearest to a point, in meters
+GET  /healthz                                ok while the server runs
 
 Example: /v1/tables/types/587?lang=en&fields=typeID,name,groupID
 `)

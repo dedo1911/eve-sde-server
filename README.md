@@ -260,7 +260,8 @@ and `/data/sde.pack`.
 
 - Port 8080 serves the API, port 9090 health and metrics.
 - Liveness `GET /healthz`, readiness `GET /readyz`, both on 9090. The pod
-  is ready as soon as it listens: the pack needs no parsing.
+  is ready as soon as it listens: the pack needs no parsing. `GET /healthz`
+  also answers on 8080, for checks through the Service or the public route.
 - On SIGTERM the pod fails readiness, waits `SHUTDOWN_DELAY`, then drains
   for up to 15 s: keep `terminationGracePeriodSeconds` at 25 or more.
 - Memory: the Go heap is about 40 MB once the default indexes are built.
