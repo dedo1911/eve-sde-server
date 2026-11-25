@@ -59,7 +59,7 @@ func Pack(t testing.TB) *pack.Pack {
 			40009077: `{"planetID":40009077,"celestialIndex":1,"position":{"x":100000000000,"y":0,"z":0},"solarSystemID":30000142,"typeID":11}`,
 		})},
 		{Name: "mapSolarSystems", Key: "solarSystemID", Kind: pack.KeyInt, Records: ints(map[int64]string{
-			30000142: `{"solarSystemID":30000142,"name":{"en":"Jita","zh":"吉他"},"position":{"x":0,"y":0,"z":0},"regionID":10000002,"securityStatus":0.945913,"stargateIDs":[50001248]}`,
+			30000142: `{"solarSystemID":30000142,"name":{"en":"Jita","zh":"吉他"},"position":{"x":0,"y":0,"z":0},"regionID":10000002,"constellationID":20000020,"securityStatus":0.945913,"stargateIDs":[50001248]}`,
 			30000144: `{"solarSystemID":30000144,"name":{"en":"Perimeter"},"position":{"x":9460730472580800,"y":0,"z":0},"regionID":10000002,"securityStatus":0.95,"stargateIDs":[50001250,50001251]}`,
 			30002187: `{"solarSystemID":30002187,"name":{"en":"Amarr"},"position":{"x":9.4607304725808e+16,"y":0,"z":0},"regionID":10000043,"securityStatus":1.0,"stargateIDs":[50001252]}`,
 			31000005: `{"solarSystemID":31000005,"name":{"en":"J123456"},"position":{"x":0,"y":18921460945161600,"z":0},"regionID":11000001,"securityStatus":-1.0}`,

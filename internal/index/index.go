@@ -23,7 +23,8 @@ import (
 )
 
 // MaxIndexes caps the field and name indexes one process builds, so a
-// client looping over random field names cannot grow memory without end.
+// client looping over every real field of every table cannot grow memory
+// without end. Fields no record has never get an index.
 const MaxIndexes = 512
 
 // ErrTooMany is returned once MaxIndexes indexes exist.
@@ -34,8 +35,86 @@ type Index struct {
 	p     *pack.Pack
 	mu    sync.Mutex
 	built map[string]*entry
+	paths map[string]*pathSet
+	// Limit caps the indexes built; MaxIndexes unless changed before use.
+	Limit int
 	// OnBuild, when set, is called after each index is built.
 	OnBuild func(kind, table, field string, took time.Duration)
+}
+
+// pathSet holds every path to a scalar found in a table's records.
+type pathSet struct {
+	once sync.Once
+	set  map[string]struct{}
+	err  error
+}
+
+// UnknownFieldError means no record of the table has a value at the path.
+// It is returned before an index is made, so made-up fields, such as the
+// cache busters of a crawler, cost no index slot.
+type UnknownFieldError struct{ Table, Path string }
+
+func (e *UnknownFieldError) Error() string {
+	return fmt.Sprintf("no record of %s has a field %s", e.Table, e.Path)
+}
+
+// Paths returns every dotted path that leads to a scalar in some record of
+// t, arrays walked as in Field. It is computed once per table.
+func (ix *Index) Paths(t *pack.Table) (map[string]struct{}, error) {
+	ix.mu.Lock()
+	ps, ok := ix.paths[t.Name]
+	if !ok {
+		ps = &pathSet{}
+		ix.paths[t.Name] = ps
+	}
+	ix.mu.Unlock()
+	ps.once.Do(func() {
+		ps.set = map[string]struct{}{}
+		for i := range t.Count {
+			if err := collectPaths(ps.set, t.Record(i), ""); err != nil {
+				ps.err = fmt.Errorf("%s key %s: %w", t.Name, t.KeyAt(i), err)
+				return
+			}
+		}
+	})
+	return ps.set, ps.err
+}
+
+func collectPaths(set map[string]struct{}, raw []byte, prefix string) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var err error
+	switch raw[0] {
+	case '{':
+		serr := jsonx.Members(raw, func(k string, v []byte) bool {
+			p := k
+			if prefix != "" {
+				p = prefix + "." + k
+			}
+			err = collectPaths(set, v, p)
+			return err == nil
+		})
+		if serr != nil {
+			return serr
+		}
+		return err
+	case '[':
+		serr := jsonx.Elements(raw, func(v []byte) bool {
+			err = collectPaths(set, v, prefix)
+			return err == nil
+		})
+		if serr != nil {
+			return serr
+		}
+		return err
+	case 'n':
+		return nil
+	}
+	if prefix != "" {
+		set[prefix] = struct{}{}
+	}
+	return nil
 }
 
 type entry struct {
@@ -93,7 +172,7 @@ func Build(p *pack.Pack) (*Index, error) {
 	if _, ok := p.Table("types"); !ok {
 		return nil, errors.New("pack has no types table")
 	}
-	return &Index{p: p, built: map[string]*entry{}}, nil
+	return &Index{p: p, built: map[string]*entry{}, paths: map[string]*pathSet{}, Limit: MaxIndexes}, nil
 }
 
 func (ix *Index) entry(kind, table, param string, use bool) (*entry, error) {
@@ -102,7 +181,7 @@ func (ix *Index) entry(kind, table, param string, use bool) (*entry, error) {
 	defer ix.mu.Unlock()
 	e, ok := ix.built[key]
 	if !ok {
-		if len(ix.built) >= MaxIndexes {
+		if len(ix.built) >= ix.Limit {
 			return nil, ErrTooMany
 		}
 		e = &entry{kind: kind, table: table, param: param}
@@ -221,6 +300,15 @@ func (ix *Index) Field(t *pack.Table, path string) (*Field, error) { return ix.f
 func (ix *Index) field(t *pack.Table, path string, use bool) (*Field, error) {
 	if err := checkPath(path); err != nil {
 		return nil, err
+	}
+	if t.Name != "types" || path != "categoryID" {
+		paths, err := ix.Paths(t)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := paths[path]; !ok {
+			return nil, &UnknownFieldError{t.Name, path}
+		}
 	}
 	e, err := ix.entry("field", t.Name, path, use)
 	if err != nil {

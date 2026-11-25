@@ -7,7 +7,10 @@ into memory. The apps ask this server for the records they need instead of
 parsing the SDE at startup and keeping it in their own heap, so their pods
 start faster and need less memory.
 
-It is internal: a ClusterIP Service, with no route on a public Gateway.
+Inside the cluster it is a ClusterIP Service; the same API is public at
+`https://eve-sde.dedo1911.xyz` through the Cloudflare tunnel and the
+`public` Gateway. Every answer carries `Access-Control-Allow-Origin: *`,
+so pages on any site can call it.
 
 Written in Go. A lookup is a binary search inside the mapping, the indexes
 for filters and names are built on first use, and the process starts in
@@ -87,7 +90,10 @@ and arrays along the path are walked, so the blueprint filter above finds
 the blueprints that manufacture a Rifter. Numbers compare by value (`25`
 and `25.0` are the same). `types` also has `categoryID`, its group's
 category, which CCP does not publish on the type. A filter on a field no
-record has is a 400, so a typo does not look like an empty result.
+record has is a 400, so a typo does not look like an empty result. The
+server knows the fields of a table from its records (every path to a
+scalar, computed once per table), and refuses the others before making an
+index: cache busters such as `?_=123` cost no index slot.
 
 Filters also apply to `search` and `lookup`
 (`/v1/tables/types/search?q=shield&categoryID=7&published=true`).
@@ -95,8 +101,10 @@ Filters also apply to `search` and `lookup`
 Each (table, field) pair gets an index the first time it is asked for,
 held for the life of the process. A field of `types` takes about 80 ms, of
 `mapMoons` 150 ms. At startup the server builds the common ones in the
-background (`index.DefaultWarm`, 21 indexes in 0.7 s); a request needing
-one that is still building waits for it.
+background (`index.DefaultWarm`, 21 indexes in about 2 s with the field
+lists of their tables); a request needing
+one that is still building waits for it. At most 512 indexes exist; past
+that, a request needing a new one gets a 503.
 
 ### Batches
 
@@ -269,7 +277,7 @@ desktop:
 |---|---|
 | pack | 556 MB, 104 tables, 679,052 records |
 | `task pack` | 5 s, 1 GB peak RSS |
-| server start | 25 ms; 21 default indexes in 0.7 s more |
+| server start | 25 ms; 21 default indexes in 2 s more, in the background |
 | memory after warm-up | 40 MB Go heap; on ore a 42 MB working set |
 | one record, 50 connections | 295k req/s, p50 0.12 ms, p99 0.7 ms |
 | batch of 100 types with `fields` | 100k req/s, p50 0.34 ms |

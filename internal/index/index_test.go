@@ -1,6 +1,7 @@
 package index
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -55,8 +56,16 @@ func TestField(t *testing.T) {
 			t.Errorf("%s %s=%s: got %v, want %v", c.table.Name, c.path, c.value, got, c.want)
 		}
 	}
-	if f, _ := ix.Field(types, "nope"); f.Values() != 0 {
-		t.Error("missing field has values")
+	for _, bad := range []string{"nope", "groupID.x", "name", "name.it"} {
+		var ufe *UnknownFieldError
+		if _, err := ix.Field(types, bad); !errors.As(err, &ufe) {
+			t.Errorf("Field(%q) = %v, want UnknownFieldError", bad, err)
+		}
+	}
+	before := ix.Built()
+	ix.Field(types, "made-up")
+	if ix.Built() != before {
+		t.Error("an unknown field took an index slot")
 	}
 	for _, bad := range []string{"", "a..b", ".a", "a."} {
 		if _, err := ix.Field(types, bad); err == nil {
@@ -137,12 +146,18 @@ func TestWarmAndLimit(t *testing.T) {
 		t.Fatal("nothing built")
 	}
 	types, _ := p.Table("types")
-	var err error
-	for i := 0; i < MaxIndexes+1 && err == nil; i++ {
-		_, err = ix.Field(types, "f"+string(rune('a'+i%26))+string(rune('a'+i/26)))
+	ix2, _ := Build(p)
+	ix2.Limit = 2
+	for _, f := range []string{"groupID", "published"} {
+		if _, err := ix2.Field(types, f); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err != ErrTooMany {
+	if _, err := ix2.Field(types, "typeID"); err != ErrTooMany {
 		t.Fatalf("err = %v, want ErrTooMany", err)
+	}
+	if _, err := ix2.Field(types, "groupID"); err != nil {
+		t.Fatalf("an existing index past the limit: %v", err)
 	}
 }
 
@@ -185,6 +200,27 @@ func TestStats(t *testing.T) {
 	for _, st := range ix2.Stats() {
 		if st.Uses != 0 {
 			t.Errorf("warm-up counted as a use: %+v", st)
+		}
+	}
+}
+
+func TestPaths(t *testing.T) {
+	p := packtest.Pack(t)
+	ix, _ := Build(p)
+	bps, _ := p.Table("blueprints")
+	paths, err := ix.Paths(bps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"blueprintTypeID", "maxProductionLimit", "activities.manufacturing.products.typeID",
+		"activities.manufacturing.materials.quantity", "activities.reaction.products.typeID", "activities.manufacturing.time"} {
+		if _, ok := paths[want]; !ok {
+			t.Errorf("missing path %s", want)
+		}
+	}
+	for _, not := range []string{"activities", "activities.manufacturing", "activities.manufacturing.products"} {
+		if _, ok := paths[not]; ok {
+			t.Errorf("path %s is not a scalar", not)
 		}
 	}
 }

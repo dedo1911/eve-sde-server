@@ -128,6 +128,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	s.m.inFlight.Inc()
 	defer s.m.inFlight.Dec()
+	// The data is public, so any page may read it.
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Expose-Headers", "ETag, X-SDE-Release")
+	if r.Method == http.MethodOptions {
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST")
+		h.Set("Access-Control-Allow-Headers", "Content-Type")
+		h.Set("Access-Control-Max-Age", "86400")
+		w.WriteHeader(http.StatusNoContent)
+		s.m.observe("preflight", "", r.UserAgent(), http.StatusNoContent, 0, time.Since(start))
+		return
+	}
 	rw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
 	s.mux.ServeHTTP(rw, r)
 	d := time.Since(start)

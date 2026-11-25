@@ -65,7 +65,7 @@ func (s *Server) filter(r *http.Request, t *pack.Table) ([]int32, error) {
 		if err != nil {
 			return nil, &filterError{http.StatusBadRequest, err.Error()}
 		}
-		if fi.Values() == 0 {
+		if fi.Values() == 0 { // only nulls
 			return nil, &filterError{http.StatusBadRequest, fmt.Sprintf("no record of %s has a field %s", t.Name, f)}
 		}
 		var match []int32

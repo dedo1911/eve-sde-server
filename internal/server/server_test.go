@@ -187,6 +187,34 @@ func TestMeta(t *testing.T) {
 	}
 }
 
+func TestCORS(t *testing.T) {
+	s, _ := newServer(t)
+	r := do(t, s, "GET", "/v1/tables/types/587", "", "Origin", "https://example.org")
+	if r.h.Get("Access-Control-Allow-Origin") != "*" || !strings.Contains(r.h.Get("Access-Control-Expose-Headers"), "X-SDE-Release") {
+		t.Fatalf("GET headers %v", r.h)
+	}
+	if r := do(t, s, "GET", "/v1/tables/types/9", ""); r.h.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatal("no CORS on errors")
+	}
+	r = do(t, s, "OPTIONS", "/v1/tables/types/batch", "", "Origin", "https://example.org", "Access-Control-Request-Method", "POST")
+	if r.code != 204 || !strings.Contains(r.h.Get("Access-Control-Allow-Methods"), "POST") || r.h.Get("Access-Control-Allow-Headers") != "Content-Type" {
+		t.Fatalf("preflight %d %v", r.code, r.h)
+	}
+}
+
+func TestUnknownFieldsTakeNoIndex(t *testing.T) {
+	s, _ := newServer(t)
+	before := s.ix.Built()
+	for _, q := range []string{"_=123", "utm_source=x", "groupID.x=1"} {
+		if r := do(t, s, "GET", "/v1/tables/types?"+q, ""); r.code != 400 {
+			t.Errorf("%s: %d", q, r.code)
+		}
+	}
+	if s.ix.Built() != before {
+		t.Fatalf("indexes %d -> %d", before, s.ix.Built())
+	}
+}
+
 func TestConditional(t *testing.T) {
 	s, _ := newServer(t)
 	r := do(t, s, "GET", "/v1/tables/types/587", "")

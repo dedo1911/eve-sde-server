@@ -179,7 +179,7 @@ func (c *stateCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	stats := c.ix.Stats()
 	ch <- prometheus.MustNewConstMetric(descIndexes, prometheus.GaugeValue, float64(len(stats)))
-	ch <- prometheus.MustNewConstMetric(descIndexLimit, prometheus.GaugeValue, index.MaxIndexes)
+	ch <- prometheus.MustNewConstMetric(descIndexLimit, prometheus.GaugeValue, float64(c.ix.Limit))
 	for _, st := range stats {
 		field := st.Param
 		if st.Kind == "names" {
