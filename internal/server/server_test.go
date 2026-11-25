@@ -226,4 +226,59 @@ func TestMetrics(t *testing.T) {
 	if n, err := testutil.GatherAndCount(reg, "evesde_pack_info"); err != nil || n != 1 {
 		t.Errorf("pack_info: %d %v", n, err)
 	}
+	if n := testutil.ToFloat64(s.m.tables.WithLabelValues("types", "/v1/tables/{table}/{key}")); n != 2 {
+		t.Errorf("table requests = %v", n)
+	}
+	do(t, s, "GET", "/v1/tables/nope/1", "")
+	if n := testutil.ToFloat64(s.m.tables.WithLabelValues("unknown", "/v1/tables/{table}/{key}")); n != 1 {
+		t.Errorf("unknown table = %v", n)
+	}
+	do(t, s, "GET", "/v1/tables/types/587", "", "User-Agent", "vip-portal-be/1.2 (+https://example)")
+	do(t, s, "GET", "/v1/tables/types/587", "", "User-Agent", "Go-http-client/1.1")
+	do(t, s, "GET", "/v1/tables/types/587", "", "User-Agent", "bad\x01agent")
+	for client, want := range map[string]float64{"vip-portal-be": 1, "Go-http-client": 1, "other": 1} {
+		if n := testutil.ToFloat64(s.m.clients.WithLabelValues(client)); n != want {
+			t.Errorf("client %s = %v, want %v", client, n, want)
+		}
+	}
+	if n := testutil.ToFloat64(s.m.bytes.WithLabelValues("/v1/tables/{table}/batch")); n != float64(len(`{"34":{"typeID":34,"groupID":18,"name":{"de":"Tritanium","en":"Tritanium"},"portionSize":1,"published":true,"volume":0.01},"35":{"typeID":35,"groupID":18,"name":{"en":"Pyerite"},"portionSize":1,"published":true}}`)) {
+		t.Errorf("batch bytes = %v", n)
+	}
+	do(t, s, "GET", "/v1/tables/types?groupID=25&fields=typeID", "")
+	do(t, s, "GET", "/v1/tables/types/lookup?name=rifter", "")
+	if n, err := testutil.GatherAndCount(reg, "evesde_index_uses_total"); err != nil || n != 2 {
+		t.Errorf("index uses series: %d %v", n, err)
+	}
+	if n, err := testutil.GatherAndCount(reg, "evesde_index_build_seconds"); err != nil || n != 2 {
+		t.Errorf("index build series: %d %v", n, err)
+	}
+	if n, err := testutil.GatherAndCount(reg, "evesde_pack_resident_bytes"); err != nil || n != 0 {
+		t.Errorf("resident on a heap pack: %d %v", n, err)
+	}
+}
+
+func TestClientNames(t *testing.T) {
+	c := clientNames{seen: map[string]bool{}}
+	for ua, want := range map[string]string{
+		"":                                "none",
+		"capsuleers-site/2.0":             "capsuleers-site",
+		"curl/8.17.0":                     "curl",
+		"node":                            "node",
+		"Mozilla/5.0 (X11; Linux x86_64)": "Mozilla",
+		"weird name/1":                    "weird",
+		"é/1":                             "other",
+	} {
+		if got := c.of(ua); got != want {
+			t.Errorf("of(%q) = %q, want %q", ua, got, want)
+		}
+	}
+	for i := range maxClients + 5 {
+		c.of("client" + string(rune('a'+i%26)) + string(rune('a'+i/26)))
+	}
+	if got := c.of("late-client/1"); got != "other" {
+		t.Errorf("past the cap: %q", got)
+	}
+	if got := c.of("curl/1"); got != "curl" {
+		t.Errorf("seen before the cap: %q", got)
+	}
 }

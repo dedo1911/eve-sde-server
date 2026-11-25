@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dedo1911/eve-sde-server/internal/jsonx"
@@ -38,10 +39,53 @@ type Index struct {
 }
 
 type entry struct {
-	once  sync.Once
-	field *Field
-	names *Names
-	err   error
+	once               sync.Once
+	field              *Field
+	names              *Names
+	err                error
+	kind, table, param string
+	took               time.Duration // valid once done
+	done               atomic.Bool
+	uses               atomic.Uint64
+}
+
+// Stat describes one index.
+type Stat struct {
+	// Kind is "field" or "names"; Param the field path or the language.
+	Kind, Table, Param string
+	// Took is the build time, zero while building or when it failed.
+	Took time.Duration
+	// Uses counts the requests that read the index; the warm-up and the
+	// indexes built from it do not count.
+	Uses uint64
+	// Size is the number of distinct values of a field index, or of
+	// distinct names.
+	Size int
+}
+
+// Stats lists the indexes, built or building, in no particular order.
+func (ix *Index) Stats() []Stat {
+	ix.mu.Lock()
+	entries := make([]*entry, 0, len(ix.built))
+	for _, e := range ix.built {
+		entries = append(entries, e)
+	}
+	ix.mu.Unlock()
+	out := make([]Stat, 0, len(entries))
+	for _, e := range entries {
+		st := Stat{Kind: e.kind, Table: e.table, Param: e.param, Uses: e.uses.Load()}
+		if e.done.Load() {
+			st.Took = e.took
+			switch {
+			case e.field != nil:
+				st.Size = e.field.Values()
+			case e.names != nil:
+				st.Size = len(e.names.exact)
+			}
+		}
+		out = append(out, st)
+	}
+	return out
 }
 
 // Build prepares the indexes of p. Nothing is computed yet.
@@ -52,7 +96,8 @@ func Build(p *pack.Pack) (*Index, error) {
 	return &Index{p: p, built: map[string]*entry{}}, nil
 }
 
-func (ix *Index) entry(key string) (*entry, error) {
+func (ix *Index) entry(kind, table, param string, use bool) (*entry, error) {
+	key := kind + "\x00" + table + "\x00" + param
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	e, ok := ix.built[key]
@@ -60,8 +105,11 @@ func (ix *Index) entry(key string) (*entry, error) {
 		if len(ix.built) >= MaxIndexes {
 			return nil, ErrTooMany
 		}
-		e = &entry{}
+		e = &entry{kind: kind, table: table, param: param}
 		ix.built[key] = e
+	}
+	if use {
+		e.uses.Add(1)
 	}
 	return e, nil
 }
@@ -112,15 +160,26 @@ func (ix *Index) Warm(list []Warm) error {
 		}
 		var err error
 		if w.Field != "" {
-			_, err = ix.Field(t, w.Field)
+			_, err = ix.field(t, w.Field, false)
 		} else {
-			_, err = ix.Names(t, w.Lang)
+			_, err = ix.names(t, w.Lang, false)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s %s%s: %w", w.Table, w.Field, w.Lang, err))
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func (ix *Index) finish(e *entry, start time.Time) {
+	if e.err != nil {
+		return
+	}
+	e.took = time.Since(start)
+	e.done.Store(true)
+	if ix.OnBuild != nil {
+		ix.OnBuild(e.kind, e.table, e.param, e.took)
+	}
 }
 
 // Built returns how many indexes exist.
@@ -156,11 +215,14 @@ func (f *Field) Values() int { return len(f.postings) }
 //
 // types has one field CCP does not publish: categoryID, its group's
 // category.
-func (ix *Index) Field(t *pack.Table, path string) (*Field, error) {
+func (ix *Index) Field(t *pack.Table, path string) (*Field, error) { return ix.field(t, path, true) }
+
+// field is Field; use says whether the call counts as a client's use.
+func (ix *Index) field(t *pack.Table, path string, use bool) (*Field, error) {
 	if err := checkPath(path); err != nil {
 		return nil, err
 	}
-	e, err := ix.entry("field\x00" + t.Name + "\x00" + path)
+	e, err := ix.entry("field", t.Name, path, use)
 	if err != nil {
 		return nil, err
 	}
@@ -171,9 +233,7 @@ func (ix *Index) Field(t *pack.Table, path string) (*Field, error) {
 		} else {
 			e.field, e.err = buildField(t, path)
 		}
-		if e.err == nil && ix.OnBuild != nil {
-			ix.OnBuild("field", t.Name, path, time.Since(start))
-		}
+		ix.finish(e, start)
 	})
 	return e.field, e.err
 }
@@ -287,7 +347,7 @@ func (ix *Index) typeCategories(types *pack.Table) (*Field, error) {
 	if !ok {
 		return nil, errors.New("pack has no groups table")
 	}
-	gf, err := ix.Field(groups, "categoryID")
+	gf, err := ix.field(groups, "categoryID", false)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +357,7 @@ func (ix *Index) typeCategories(types *pack.Table) (*Field, error) {
 			catOfGroup[groups.KeyAt(int(g))] = cat
 		}
 	}
-	byGroup, err := ix.Field(types, "groupID")
+	byGroup, err := ix.field(types, "groupID", false)
 	if err != nil {
 		return nil, err
 	}
@@ -329,20 +389,20 @@ type Names struct {
 // Names returns the name index of a table in lang, building it on first
 // use. The name is the record's top-level "name": a localized string, in
 // lang or else English, or a plain string. Matching ignores case.
-func (ix *Index) Names(t *pack.Table, lang string) (*Names, error) {
+func (ix *Index) Names(t *pack.Table, lang string) (*Names, error) { return ix.names(t, lang, true) }
+
+func (ix *Index) names(t *pack.Table, lang string, use bool) (*Names, error) {
 	if !jsonx.IsLanguage(lang) {
 		return nil, fmt.Errorf("bad lang %q", lang)
 	}
-	e, err := ix.entry("names\x00" + t.Name + "\x00" + lang)
+	e, err := ix.entry("names", t.Name, lang, use)
 	if err != nil {
 		return nil, err
 	}
 	e.once.Do(func() {
 		start := time.Now()
 		e.names, e.err = buildNames(t, lang)
-		if e.err == nil && ix.OnBuild != nil {
-			ix.OnBuild("names", t.Name, lang, time.Since(start))
-		}
+		ix.finish(e, start)
 	})
 	return e.names, e.err
 }

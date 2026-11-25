@@ -2,6 +2,7 @@ package pack
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -156,5 +157,30 @@ func TestCorrupt(t *testing.T) {
 		if _, err := OpenBytes(mut(bytes.Clone(good))); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func TestResident(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sde.pack")
+	if err := os.WriteFile(path, build(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	cat, _ := p.Table("categories")
+	_ = cat.Lines()[0] // touch the first page
+	n, err := p.Resident()
+	if errors.Is(err, errors.ErrUnsupported) {
+		t.Skip("no mincore here")
+	}
+	if err != nil || n <= 0 || n > p.FileSize() {
+		t.Fatalf("Resident = %d, %v", n, err)
+	}
+	mem, _ := OpenBytes(build(t))
+	if _, err := mem.Resident(); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatalf("Resident on a heap pack: %v", err)
 	}
 }

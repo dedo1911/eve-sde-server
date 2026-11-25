@@ -159,6 +159,7 @@ func run() error {
 		if err := ix.Warm(index.DefaultWarm); err != nil {
 			log.Warn("index warm-up", "err", err)
 		}
+		srv.ObserveWarmup(time.Since(start))
 		log.Info("indexes warm", "indexes", ix.Built(), "took_ms", time.Since(start).Milliseconds())
 	}()
 

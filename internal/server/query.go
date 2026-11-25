@@ -323,7 +323,7 @@ func (s *Server) lookupPost(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.m.batchKeys.Observe(float64(len(req.Names)))
+	s.m.batchKeys.WithLabelValues("/v1/tables/{table}/lookup").Observe(float64(len(req.Names)))
 	allow := allowFunc(sel)
 	seen := make(map[string]bool, len(req.Names))
 	var buf bytes.Buffer

@@ -15,6 +15,7 @@ vars:
     sh: jq -r '.sde_release // "none"' data/manifest.json 2>/dev/null || echo none
   DEFAULT_TAG: '{{.GIT_SHA}}-{{.PACK_SHA}}-sde{{.SDE_RELEASE}}'
   TAG: '{{.TAG | default .DEFAULT_TAG}}'
+  KUBE: '{{.KUBE | default "../kube"}}'
   # Container engine: set ENGINE=podman (or docker) in the environment to
   # choose; otherwise docker if present, else podman.
   ENGINE:
@@ -62,6 +63,12 @@ tasks:
     desc: Compare the SDE release of data/ with the latest on sde.evetech.net
     cmds:
       - go run ./cmd/eve-sde-pack -check -out data
+
+  dashboard:
+    desc: Write the Grafana dashboard into the kube repo (KUBE=../kube)
+    cmds:
+      - python3 scripts/dashboard.py > {{.KUBE}}/clusters/ore/monitoring/dashboards/eve-sde-server.yaml
+      - 'echo "wrote {{.KUBE}}/clusters/ore/monitoring/dashboards/eve-sde-server.yaml: list it in clusters/ore/monitoring/kustomization.yaml if new"'
 
   test:
     desc: Run vet and the unit tests

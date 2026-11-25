@@ -145,3 +145,46 @@ func TestWarmAndLimit(t *testing.T) {
 		t.Fatalf("err = %v, want ErrTooMany", err)
 	}
 }
+
+func TestStats(t *testing.T) {
+	p := packtest.Pack(t)
+	ix, _ := Build(p)
+	types, _ := p.Table("types")
+	for range 3 {
+		if _, err := ix.Field(types, "groupID"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ix.Names(types, "en"); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Stat{}
+	for _, st := range ix.Stats() {
+		got[st.Kind+" "+st.Table+" "+st.Param] = st
+	}
+	if st := got["field types groupID"]; st.Uses != 3 || st.Size != 3 || st.Took <= 0 {
+		t.Errorf("groupID: %+v", st)
+	}
+	if st := got["names types en"]; st.Uses != 1 || st.Size != 6 {
+		t.Errorf("names: %+v", st)
+	}
+	// categoryID is built from groups.categoryID and types.groupID.
+	if _, err := ix.Field(types, "categoryID"); err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range ix.Stats() {
+		if st.Table == "groups" && st.Uses != 0 {
+			t.Errorf("groups.categoryID counted as used: %+v", st)
+		}
+	}
+	if n := len(ix.Stats()); n != 4 {
+		t.Errorf("%d indexes, want 4", n)
+	}
+	ix2, _ := Build(p)
+	ix2.Warm(DefaultWarm)
+	for _, st := range ix2.Stats() {
+		if st.Uses != 0 {
+			t.Errorf("warm-up counted as a use: %+v", st)
+		}
+	}
+}

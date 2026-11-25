@@ -80,12 +80,7 @@ func New(o Options) (*Server, error) {
 		etag:     strconv.Quote(o.Pack.Release.Release + "-" + o.Version),
 		maxBatch: o.MaxBatch,
 	}
-	s.m = newMetrics(o.Registry, packInfo{
-		release: o.Pack.Release.Release,
-		build:   o.Pack.BuildNumber,
-		records: o.Pack.Records(),
-		bytes:   o.Pack.FileSize(),
-	})
+	s.m = newMetrics(o.Registry, o.Pack, o.Index)
 	s.routes()
 	return s, nil
 }
@@ -131,24 +126,35 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 // ServeHTTP counts and times every request.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	s.m.inFlight.Inc()
+	defer s.m.inFlight.Dec()
 	rw := &statusWriter{ResponseWriter: w, code: http.StatusOK}
-	_, pattern := s.mux.Handler(r)
-	route := pattern
-	if _, p, ok := strings.Cut(pattern, " "); ok {
-		route = p
-	}
-	if route == "/" {
-		route = "other"
-	}
 	s.mux.ServeHTTP(rw, r)
 	d := time.Since(start)
-	s.m.requests.WithLabelValues(route, strconv.Itoa(rw.code)).Inc()
-	s.m.duration.WithLabelValues(route).Observe(d.Seconds())
+	// The mux records the matched pattern and path values on r.
+	route := r.Pattern
+	if _, p, ok := strings.Cut(route, " "); ok {
+		route = p
+	}
+	if route == "/" || route == "" {
+		route = "other"
+	}
+	var table string
+	if strings.HasPrefix(route, "/v1/tables/{table}") {
+		table = "unknown"
+		if _, ok := s.p.Table(r.PathValue("table")); ok {
+			table = r.PathValue("table")
+		}
+	}
+	s.m.observe(route, table, r.UserAgent(), rw.code, rw.bytes, d)
 	if s.log.Enabled(r.Context(), slog.LevelDebug) {
 		s.log.Debug("request", "method", r.Method, "path", r.URL.Path, "query", r.URL.RawQuery,
-			"code", rw.code, "bytes", rw.bytes, "us", d.Microseconds())
+			"code", rw.code, "bytes", rw.bytes, "us", d.Microseconds(), "client", r.UserAgent())
 	}
 }
+
+// ObserveWarmup records how long the startup warm-up of the indexes took.
+func (s *Server) ObserveWarmup(d time.Duration) { s.m.warmup.Set(d.Seconds()) }
 
 type statusWriter struct {
 	http.ResponseWriter
@@ -339,7 +345,7 @@ func (s *Server) batch(w http.ResponseWriter, r *http.Request, t *pack.Table, ke
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d keys, at most %d per batch", len(keys), s.maxBatch))
 		return
 	}
-	s.m.batchKeys.Observe(float64(len(keys)))
+	s.m.batchKeys.WithLabelValues("/v1/tables/{table}/batch").Observe(float64(len(keys)))
 	seen := make(map[int]bool, len(keys))
 	var buf bytes.Buffer
 	buf.WriteByte('{')

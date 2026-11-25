@@ -13,6 +13,8 @@ import (
 // Pack is an opened, read-only pack.
 type Pack struct {
 	Release
+	data    []byte // the whole file
+	mapped  bool   // data is an mmap, not a heap copy
 	records []byte
 	tables  []*Table
 	byName  map[string]*Table
@@ -52,6 +54,7 @@ func Open(path string) (*Pack, error) {
 		return nil, fmt.Errorf("pack: %s: %w", path, err)
 	}
 	p.unmap = unmap
+	p.mapped = true
 	return p, nil
 }
 
@@ -87,6 +90,7 @@ func parse(data []byte) (*Pack, error) {
 	index := data[h.indexOff:h.dirOff:h.dirOff]
 	p := &Pack{
 		Release: dir.Release,
+		data:    data,
 		records: records,
 		byName:  make(map[string]*Table, len(dir.Tables)),
 		size:    int64(size),
