@@ -1,0 +1,5 @@
+# The pack: built by task pack, too large for git.
+/data/
+# Local binaries
+/eve-sde-server
+/eve-sde-pack

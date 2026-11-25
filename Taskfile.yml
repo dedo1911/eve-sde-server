@@ -1,0 +1,75 @@
+# https://taskfile.dev
+version: '3'
+
+vars:
+  IMAGE: '{{.IMAGE | default "git.dedo1911.xyz/vip/eve-sde-server"}}'
+  # The kube repo pins images to immutable tags, so the default tag names
+  # the inputs of the image: the commit, the pack and the SDE release in
+  # the manifest. The pack is not in git, so "task pack" on a new release
+  # changes the image without a new commit.
+  GIT_SHA:
+    sh: git rev-parse --short=12 HEAD 2>/dev/null || echo nogit
+  PACK_SHA:
+    sh: jq -r '.pack_sha256[:12] // "nopack"' data/manifest.json 2>/dev/null || echo nopack
+  SDE_RELEASE:
+    sh: jq -r '.sde_release // "none"' data/manifest.json 2>/dev/null || echo none
+  DEFAULT_TAG: '{{.GIT_SHA}}-{{.PACK_SHA}}-sde{{.SDE_RELEASE}}'
+  TAG: '{{.TAG | default .DEFAULT_TAG}}'
+  # Container engine: set ENGINE=podman (or docker) in the environment to
+  # choose; otherwise docker if present, else podman.
+  ENGINE:
+    sh: |
+      if [ -n "$ENGINE" ]; then
+        echo "$ENGINE"
+      elif command -v docker >/dev/null 2>&1; then
+        echo docker
+      elif command -v podman >/dev/null 2>&1; then
+        echo podman
+      else
+        echo "neither docker nor podman found in PATH" >&2
+        exit 1
+      fi
+
+tasks:
+  default:
+    desc: Build the linux/amd64 image and push :latest and :<commit>-<pack>-sde<release> (override the tag with TAG=...)
+    silent: true
+    preconditions:
+      # The default tag claims "this commit": the build inputs must match it.
+      - sh: '[ "{{.TAG}}" != "{{.DEFAULT_TAG}}" ] || [ -z "$(git status --porcelain -- cmd internal go.mod go.sum Dockerfile .dockerignore)" ]'
+        msg: 'uncommitted changes in the build inputs: commit them first, or pass TAG=...'
+    cmds:
+      - task: build
+      - '{{.ENGINE}} push {{.IMAGE}}:latest'
+      - '{{.ENGINE}} push {{.IMAGE}}:{{.TAG}}'
+      - 'echo "pushed {{.IMAGE}}:{{.TAG}}: put this tag in clusters/ore/dedo1911/eve-sde-server.yaml of the kube repo"'
+
+  build:
+    desc: Build the linux/amd64 image locally, without pushing
+    preconditions:
+      - sh: test -s data/sde.pack && test -s data/manifest.json
+        msg: 'data/sde.pack is missing: run "task pack" first'
+    cmds:
+      - '{{.ENGINE}} build --platform linux/amd64 --build-arg VERSION={{.TAG}} -t {{.IMAGE}}:latest .'
+      - '{{.ENGINE}} tag {{.IMAGE}}:latest {{.IMAGE}}:{{.TAG}}'
+
+  pack:
+    desc: Build data/sde.pack from the latest SDE release (RELEASE=20261124T110633Z for another one)
+    cmds:
+      - go run ./cmd/eve-sde-pack -out data {{if .RELEASE}}-release {{.RELEASE}}{{end}} {{.CLI_ARGS}}
+
+  pack:check:
+    desc: Compare the SDE release of data/ with the latest on sde.evetech.net
+    cmds:
+      - go run ./cmd/eve-sde-pack -check -out data
+
+  test:
+    desc: Run vet and the unit tests
+    cmds:
+      - go vet ./...
+      - go test -race ./...
+
+  run:
+    desc: Run the server locally on data/sde.pack, with debug logs
+    cmds:
+      - go run ./cmd/eve-sde-server -pack data/sde.pack -log-level debug {{.CLI_ARGS}}
