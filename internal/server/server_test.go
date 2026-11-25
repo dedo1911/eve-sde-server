@@ -187,6 +187,28 @@ func TestMeta(t *testing.T) {
 	}
 }
 
+func TestIndex(t *testing.T) {
+	s, _ := newServer(t)
+	r := do(t, s, "GET", "/", "")
+	if r.code != 200 || !strings.HasPrefix(r.h.Get("Content-Type"), "text/plain") ||
+		!strings.Contains(r.body, "SDE release 20261124T110633Z (build 3739102") ||
+		!strings.Contains(r.body, "/v1/tables/{table}/batch?keys=") || r.h.Get("ETag") == "" {
+		t.Fatalf("index: %d %v\n%s", r.code, r.h, r.body)
+	}
+	if r := do(t, s, "HEAD", "/", ""); r.code != 200 || r.h.Get("Content-Length") == "" {
+		t.Fatalf("HEAD: %d %v", r.code, r.h)
+	}
+	if r := do(t, s, "POST", "/", ""); r.code != 405 || r.h.Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST: %d %v", r.code, r.h)
+	}
+	if r := do(t, s, "GET", "/nope", ""); r.code != 404 {
+		t.Fatalf("/nope: %d", r.code)
+	}
+	if n := testutil.ToFloat64(s.m.requests.WithLabelValues("index", "200")); n != 2 {
+		t.Fatalf("index requests = %v", n)
+	}
+}
+
 func TestCORS(t *testing.T) {
 	s, _ := newServer(t)
 	r := do(t, s, "GET", "/v1/tables/types/587", "", "Origin", "https://example.org")

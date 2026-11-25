@@ -32,6 +32,7 @@ filter endpoints are for.
 ## API
 
 ```
+GET  /                                      a short help in plain text, with the release served
 GET  /v1/meta                               release, tables, record counts
 GET  /v1/tables/{table}                     JSON Lines: every record, or those matching filters
 GET  /v1/tables/{table}/{key}               one record

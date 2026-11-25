@@ -50,6 +50,7 @@ type Server struct {
 	geo      *geo.Map
 	adjOnce  sync.Once
 	adjJSON  []byte
+	help     []byte
 	log      *slog.Logger
 	m        *metrics
 	mux      *http.ServeMux
@@ -81,11 +82,13 @@ func New(o Options) (*Server, error) {
 		maxBatch: o.MaxBatch,
 	}
 	s.m = newMetrics(o.Registry, o.Pack, o.Index)
+	s.help = s.helpText()
 	s.routes()
 	return s, nil
 }
 
 func (s *Server) routes() {
+	s.mux.HandleFunc("GET /{$}", s.index)
 	s.mux.HandleFunc("GET /v1/meta", s.meta)
 	s.mux.HandleFunc("GET /v1/tables/{table}", s.table)
 	s.mux.HandleFunc("GET /v1/tables/{table}/{key}", s.record)
@@ -148,8 +151,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, p, ok := strings.Cut(route, " "); ok {
 		route = p
 	}
-	if route == "/" || route == "" {
+	switch route {
+	case "/", "":
 		route = "other"
+	case "/{$}":
+		route = "index"
 	}
 	var table string
 	if strings.HasPrefix(route, "/v1/tables/{table}") {
