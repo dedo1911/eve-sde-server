@@ -44,7 +44,7 @@ killing it, since another session probably owns it.
 ## Releasing
 
 Images are built on this PC and pushed to `git.dedo1911.xyz/vip/eve-sde-server`;
-there is no CI. Deploying is a commit in the kube repo
+the only CI is the SDE update below. Deploying is a commit in the kube repo
 (`~/repo/github/dedo1911/kube`): put the tag `task` prints in
 `clusters/ore/dedo1911/eve-sde-server.yaml` and push `main`; Flux applies it
 within seconds. Then check the rollout with
@@ -63,6 +63,18 @@ within seconds. Then check the rollout with
   in the kube repo. Every client moves to the new release at once, so read
   the per-table diff `task pack` logs (tables added, removed, keys changed)
   before deploying.
+
+### SDE update in GitHub Actions
+
+`.github/workflows/sde-update.yml` runs every day at 12:30 UTC (and by hand
+from the Actions tab). When `sde.evetech.net` has a release newer than the
+one in the deployed tag, it builds the pack from that release on the
+deployed commit (not on main), pushes the image and moves the tag in
+`clusters/ore/dedo1911/eve-sde-server.yaml` on `main` of the kube repo. It
+deploys without reading the per-table diff: the log of the "Build the pack"
+step has it. Secrets: `REGISTRY_USERNAME`, `REGISTRY_PASSWORD`,
+`KUBE_TOKEN` (contents write on dedo1911/kube). If the tag in the manifest
+changed while it was building, it gives up rather than overwrite it.
 
 ## Layout
 
