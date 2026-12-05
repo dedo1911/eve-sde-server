@@ -76,6 +76,9 @@ step has it. Secrets: `REGISTRY_USERNAME`, `REGISTRY_PASSWORD`,
 `KUBE_TOKEN` (contents write on dedo1911/kube). If the tag in the manifest
 changed while it was building, it gives up rather than overwrite it.
 
+The `force` input of a run by hand rebuilds the deployed release; with
+the same tag it only checks that `KUBE_TOKEN` can push to kube.
+
 ## Layout
 
 ```
