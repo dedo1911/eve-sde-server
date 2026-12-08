@@ -1,8 +1,15 @@
-# Every day at 12:30 UTC, after CCP publishes the day's SDE (around 11:07),
+# When CCP publishes a new SDE (around 11:07 UTC, after the downtime),
 # build the pack of the latest release, push the image and deploy it by
 # moving the tag in the kube repo. The image is built from the commit that
 # is deployed now, not from main: a new SDE changes the pack and nothing
 # else, and code on main that was never released stays unreleased.
+#
+# The CronJob sde-update-dispatch in the kube repo
+# (clusters/ore/dedo1911/sde-update-dispatch.yaml) starts it: every hour it
+# calls workflow_dispatch on the repos that are behind the latest release.
+# The schedule below is only a fallback, since on a repo this quiet GitHub
+# fires it hours late or not at all. A run with nothing to do exits with
+# "up to date".
 #
 # Secrets:
 #   REGISTRY_USERNAME, REGISTRY_PASSWORD  push to git.dedo1911.xyz/vip
